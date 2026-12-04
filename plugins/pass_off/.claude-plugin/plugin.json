@@ -1,9 +1,27 @@
 {
   "name": "pass_off",
-  "description": "Keep a plan and a handoff alive across compaction and sessions: a reload hook plus the /pass_off handoff command",
-  "version": "2.0.0",
+  "description": "Keep a plan and a handoff alive across compaction and sessions: a reload hook, an automatic handoff at a context threshold, and the /pass_off handoff command",
+  "version": "2.1.0",
   "author": {
     "name": "Ryan Hartman",
     "email": "ryan@theryanhartman.com"
+  },
+  "userConfig": {
+    "threshold_percent": {
+      "type": "number",
+      "title": "Handoff threshold (%)",
+      "description": "When the context window passes this percentage, Claude writes a handoff before its next stop. Once per stretch of work; it re-arms after compaction.",
+      "default": 60,
+      "min": 10,
+      "max": 95
+    },
+    "context_window_tokens": {
+      "type": "number",
+      "title": "Context window size (tokens)",
+      "description": "The model's context window. Current Opus, Sonnet, and Fable models use 1,000,000. Set 200,000 for a model with a 200K window.",
+      "default": 1000000,
+      "min": 100000,
+      "max": 10000000
+    }
   }
 }

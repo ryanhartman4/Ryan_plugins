@@ -5,8 +5,11 @@
 # usage:  reload-plan.sh [plan|handoff]     (default: plan)
 #
 # A project names each file in a one-line marker in its root:
-#   .claude/active-plan      the plan in progress: strategy, steps, decisions
-#   .claude/active-handoff   the latest /pass_off handoff: tactical state
+#   .pass_off/active-plan      the plan in progress: strategy, steps, decisions
+#   .pass_off/active-handoff   the latest /pass_off handoff: tactical state
+# Version 2.0 kept the markers in .claude/, which Claude Code protects: every
+# write there asks for approval. The script still reads a .claude/ marker when
+# a folder has no .pass_off/ one.
 # The line is the file's path, absolute or relative to the project root. This
 # script finds the marker and prints the file to stdout, which Claude Code adds
 # to the new context. It only reads, and it always exits 0 so it can never
@@ -38,14 +41,18 @@ source_event="$(printf '%s' "$input" | jq -r '.source // empty' 2>/dev/null)"
 # Walk up from the session's folder to the nearest marker. The home folder and
 # the filesystem root count only when the session started there, so a stray
 # marker in either cannot attach a file to every project below it.
-marker_name=".claude/active-$kind"
 root=""
+marker_name=""
 dir="$cwd"
 while :; do
-  if [ -f "$dir/$marker_name" ]; then
-    root="$dir"
-    break
-  fi
+  for m in ".pass_off/active-$kind" ".claude/active-$kind"; do
+    if [ -f "$dir/$m" ]; then
+      root="$dir"
+      marker_name="$m"
+      break
+    fi
+  done
+  [ -n "$root" ] && break
   parent="$(dirname "$dir")"
   if [ "$parent" = "$dir" ] || [ "$parent" = "$HOME" ] || [ "$parent" = "/" ]; then
     break

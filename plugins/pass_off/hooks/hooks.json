@@ -1,5 +1,5 @@
 {
-  "description": "Reload the active plan and the latest handoff after compaction or resume, and state the plan-keeping rules at every session start",
+  "description": "Keep a plan and a handoff alive across compaction and sessions: a reload hook, an automatic handoff at a context threshold, and the /pass_off handoff command",
   "hooks": {
     "SessionStart": [
       {
@@ -20,6 +20,16 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/reload-plan.sh\" handoff"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-trigger.sh\""
           }
         ]
       }
