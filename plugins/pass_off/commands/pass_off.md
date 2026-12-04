@@ -8,13 +8,15 @@ Hand this work off to a session that has none of this conversation. That session
 - **The plan** holds the strategy: the goal, the steps, and the decisions that shape them. It stays short enough to read whole.
 - **The handoff** holds the tactical state of this moment, in as much detail as the next session needs to continue without asking the user anything they already answered.
 
-A hook reloads both after compaction and on resume. It finds them through two marker files in the project root: `.claude/active-plan` and `.claude/active-handoff`. Each marker is one line holding the file's path, relative to the project root.
+A hook reloads both after compaction and on resume. It finds them through two marker files in the project root: `.pass_off/active-plan` and `.pass_off/active-handoff`. Each marker is one line holding the file's path, relative to the project root.
+
+This command may start on its own: a hook asks for it when the context window passes a threshold. In that case the user did not ask for it and may not know what a handoff is. Do the steps below the same way, then report in plain language and stop.
 
 The source for the handoff is this conversation. Git records what changed. Only the conversation records why, what failed, and what the user said. Capture that.
 
 ## Step 1: Find the plan
 
-Read `.claude/active-plan` if it exists, then read the plan it names. If no marker exists and this session worked from a plan file, that file is the plan. If the session had no plan, skip the plan parts of this command and say so in the handoff's header.
+Read `.pass_off/active-plan` if it exists, then read the plan it names. If no marker exists and this session worked from a plan file, that file is the plan. If the session had no plan, skip the plan parts of this command and say so in the handoff's header.
 
 ## Step 2: Bring the plan current
 
@@ -24,7 +26,7 @@ Edit the plan file. Keep it strategic.
 - Record any decision that changed the goal, the steps, or their order, with its reason.
 - Leave tactical detail out. It goes in the handoff.
 
-Write the plan's path to `.claude/active-plan` if the marker is missing or names a different file.
+Write the plan's path to `.pass_off/active-plan` if the marker is missing or names a different file.
 
 ## Step 3: Gather what the conversation holds
 
@@ -81,7 +83,7 @@ next session from repeating failed work.>
 
 Write for a reader who lacks all context. Name the file, give the number, show the command. Leave out any section that would be empty. A recap of the diff adds nothing, since the reader can run `git diff`.
 
-Write the handoff's path to `.claude/active-handoff`, replacing what was there. Older handoff files stay on disk as history.
+Write the handoff's path to `.pass_off/active-handoff`, replacing what was there. Older handoff files stay on disk as history.
 
 ## Step 5: Test with a cold reader
 
