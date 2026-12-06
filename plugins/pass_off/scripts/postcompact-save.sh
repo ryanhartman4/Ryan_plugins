@@ -26,6 +26,7 @@ mkdir -p "$dir" 2>/dev/null || exit 0
 pass_off_ignore_self "$root"
 
 stamp="$(date -u '+%Y-%m-%dT%H%M%SZ')"
+[ -e "$dir/summary-$stamp.md" ] && stamp="$stamp-$$"
 {
   echo "# Compaction summary ($trigger, $stamp)"
   echo

@@ -43,23 +43,47 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
   dir="$(pass_off_session_dir "$root" "$session")"
   if mkdir -p "$dir" 2>/dev/null; then
     pass_off_ignore_self "$root"
-    # Prune session folders untouched for 30 days.
-    find "$root/.pass_off/sessions" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null
+    # Prune session folders untouched for 30 days. Touch this session's folder
+    # first: a session resumed after a month must not delete its own files.
+    touch "$dir" 2>/dev/null
+    find "$root/.pass_off/sessions" -mindepth 1 -maxdepth 1 -type d -mtime +30 ! -path "$dir" -exec rm -rf {} + 2>/dev/null
 
-    # One JSON line per message the user typed, oldest first.
+    # One JSON line per message the user typed, oldest first. The helpers use
+    # string splits, not regexes, so a huge or odd paste stays fast.
     extracted="$(jq -c -R '
       def textof:
         if type == "string" then .
         elif type == "array" then
           [ .[] | if .type == "text" then .text elif .type == "image" then "[image]" else empty end ] | join("\n")
         else "" end;
-      def clean: gsub("<system-reminder>[\\s\\S]*?</system-reminder>"; "") | gsub("^\\s+|\\s+$"; "");
+      # Remove every <tag ...>...</tag> block, with or without attributes. An
+      # opener with no closer, or a longer tag name, stays as typed.
+      def strip_tag($t):
+        ("<" + $t) as $o | ("</" + $t + ">") as $c
+        | split($o)
+        | .[0] + (.[1:] | map(
+            if (startswith(">") or startswith(" ")) and index($c) then .[(index($c) + ($c | length)):]
+            else $o + . end) | join(""));
+      # Trim whitespace at both ends.
+      def trimws:
+        explode as $e
+        | [ $e | to_entries[] | select(.value | IN(32, 9, 10, 13) | not) | .key ] as $k
+        | if ($k | length) == 0 then "" else ($e[$k[0]:($k[-1] + 1)] | implode) end;
+      # Text between the first $o and the next $c, or "" when $o is missing.
+      def between($o; $c):
+        if index($o) then .[(index($o) + ($o | length)):] | (if index($c) then .[:index($c)] else . end) else "" end;
+      # Blocks the app or harness adds to a user turn; none of them is typed by the user.
+      def clean:
+        .[0:300000]
+        | strip_tag("system-reminder") | strip_tag("side-sessions-event")
+        | strip_tag("ci-monitor-event") | strip_tag("artifact-view-context")
+        | trimws;
       def shorten:
-        if test("^<command-name>") then
-          ("/" + ((capture("<command-name>/?(?<n>[^<]*)</command-name>")? // {n: ""}).n)
-           + " " + ((capture("<command-args>(?<a>[^<]*)</command-args>")? // {a: ""}).a)) | gsub("\\s+$"; "")
-        elif test("^<bash-input>") then
-          "! " + ((capture("<bash-input>(?<c>[^<]*)</bash-input>")? // {c: ""}).c)
+        if startswith("<command-") then
+          ("/" + (between("<command-name>"; "</command-name>") | ltrimstr("/"))
+           + " " + between("<command-args>"; "</command-args>")) | trimws
+        elif startswith("<bash-input>") then
+          "! " + between("<bash-input>"; "</bash-input>")
         else . end;
       fromjson?
       | if .type == "user"
@@ -73,8 +97,9 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
         then {ts: (.attachment.timestamp // .timestamp // ""), t: (.attachment.prompt | textof | clean)}
         else empty end
       | select(.t != "")
-      | .t |= shorten
       | select(.t | test("^<(task-notification|local-command-stdout|local-command-caveat|agent-message|cross-session-message)") | not)
+      | .t |= shorten
+      | select(.t != "/" and .t != "! ")
     ' "$transcript" 2>/dev/null)"
 
     now="$(date -u '+%Y-%m-%d %H:%M UTC')"
@@ -111,19 +136,9 @@ fi
 
 # --- 2. Steer the summary ------------------------------------------------------------
 
-marker_path() { # marker_path <kind>: the file a plan or handoff marker names, if any
-  local m target
-  for m in "$root/.pass_off/active-$1" "$root/.claude/active-$1"; do
-    [ -f "$m" ] || continue
-    target="$(grep -m1 '[^[:space:]]' "$m" 2>/dev/null | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-    [ -n "$target" ] || return
-    case "$target" in /*) printf '%s' "$target" ;; *) printf '%s' "$root/$target" ;; esac
-    return
-  done
-}
-
-plan="$(marker_path plan)"
-handoff="$(marker_path handoff)"
+start="$cwd"; [ -d "$start" ] || start="$root"
+plan="$(pass_off_marker_target "$start" plan)"
+handoff="$(pass_off_marker_target "$start" handoff)"
 
 echo "Instructions from the pass_off plugin for this summary. Follow them along with the usual rules."
 echo
@@ -142,7 +157,8 @@ if [ -n "$plan" ]; then
   n=$((n + 1))
 fi
 if [ -n "$handoff" ] && [ -f "$handoff" ]; then
-  written="$(date -r "$(stat -f %m "$handoff" 2>/dev/null || stat -c %Y "$handoff" 2>/dev/null)" '+%Y-%m-%d %H:%M' 2>/dev/null)"
+  written=""
+  mt="$(pass_off_mtime "$handoff")" && written="$(pass_off_date "$mt" '%Y-%m-%d %H:%M')"
   echo "$n. The latest handoff is $handoff${written:+, written $written}. Name it in the summary, and say that work after that time is not in it."
 fi
 

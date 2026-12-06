@@ -22,9 +22,9 @@ check() { # check <name> <condition exit code>
 
 has() { printf '%s' "$1" | grep -qF -- "$2"; }
 
-reply() { # reply <tokens> [sidechain]: one assistant line with that context size
-  jq -nc --argjson t "$1" --argjson s "${2:-false}" \
-    '{type:"assistant", isSidechain:$s, message:{role:"assistant", usage:{input_tokens:10, cache_creation_input_tokens:($t - 1010), cache_read_input_tokens:1000, output_tokens:50}}}'
+reply() { # reply <tokens> [sidechain] [model]: one assistant line with that context size
+  jq -nc --argjson t "$1" --argjson s "${2:-false}" --arg m "${3:-claude-opus-5-5}" \
+    '{type:"assistant", isSidechain:$s, message:{role:"assistant", model:$m, usage:{input_tokens:10, cache_creation_input_tokens:($t - 1010), cache_read_input_tokens:1000, output_tokens:50}}}'
 }
 
 boundary() { # boundary <trigger> <preTokens>
@@ -102,10 +102,15 @@ has "$out1" "65%" && has "$out2" "65%" && has "$out3" "65%"; check "env window i
 out="$(run s10 "$TMP/t10.jsonl")"
 has "$out" "66%" && has "$out" "about 967,000"; check "learns the window from a past auto-compaction" $?
 
-# 11. A manual compaction, or a tiny auto one (idle compaction), is not learned.
-{ boundary manual 900000; boundary auto 90000; reply 248000; } > "$TMP/t11.jsonl"
+# 11. A manual compaction, or an implausibly tiny auto one, is not learned.
+{ boundary manual 900000; boundary auto 30000; reply 248000; } > "$TMP/t11.jsonl"
 out="$(run s11 "$TMP/t11.jsonl")"
 has "$out" "about 400,000"; check "ignores manual and tiny compaction points" $?
+
+# 11b. A small real auto-compaction point, such as 120,000, is learned.
+{ boundary auto 120000; reply 30000; reply 80000; } > "$TMP/t11b.jsonl"
+out="$(run s11b "$TMP/t11b.jsonl")"
+has "$out" "66%" && has "$out" "about 120,000"; check "learns a small compaction point" $?
 
 # 12. Auto-compaction switched off in settings: uses the 1M model window.
 echo '{"autoCompactEnabled": false}' > "$CLAUDE_CONFIG_DIR/settings.json"
@@ -121,6 +126,23 @@ out="$(DISABLE_AUTO_COMPACT=1 run s13 "$TMP/t12.jsonl")"
 out2="$(CLAUDE_CODE_DISABLE_1M_CONTEXT=1 run s13b "$TMP/t7.jsonl")"
 has "$out" "62%" && has "$out2" "90%" && has "$out2" "about 200,000"
 check "DISABLE_AUTO_COMPACT and the 200K model window" $?
+
+# 13b. autoCompactWindow in the user settings file.
+echo '{"autoCompactWindow": 200000}' > "$CLAUDE_CONFIG_DIR/settings.json"
+transcript "$TMP/t13c.jsonl" 190000
+out="$(run s13c "$TMP/t13c.jsonl")"
+has "$out" "95%" && has "$out" "about 200,000"; check "settings autoCompactWindow is read" $?
+
+# 13c. The model's /autocompact value in modelSettings wins over autoCompactWindow.
+echo '{"autoCompactWindow": 200000, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 1000000}}}' > "$CLAUDE_CONFIG_DIR/settings.json"
+out="$(run s13d "$TMP/t8.jsonl")"
+rm -f "$CLAUDE_CONFIG_DIR/settings.json"
+has "$out" "65%" && has "$out" "about 1,000,000"; check "modelSettings autoCompactWindow wins" $?
+
+# 13d. An older 200K model, by its name in the transcript, defaults to 200K.
+{ echo '{"type":"user","message":{"role":"user","content":"hi"}}'; reply 130000 false claude-sonnet-4-6; } > "$TMP/t13e.jsonl"
+out="$(run s13e "$TMP/t13e.jsonl")"
+has "$out" "65%" && has "$out" "about 200,000"; check "200K model defaults to a 200K window" $?
 
 # --- Bad input ---------------------------------------------------------------
 
@@ -145,6 +167,12 @@ has "$out" "62%"; check "bad threshold falls back to 60" $?
 echo '{"type":"user","message":{"role":"user","content":"hi"}}' > "$TMP/t17.jsonl"
 out="$(run s17 "$TMP/t17.jsonl")"
 [ -z "$out" ]; check "no usage yet is silent" $?
+
+# 17b. If the fired-once record cannot be written, it stays silent instead of firing every stop.
+mkdir -p "$TMP/ro"; chmod 500 "$TMP/ro"
+o1="$(CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17b "$TMP/t2.jsonl")"; o2="$(CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17b "$TMP/t2.jsonl")"
+chmod 700 "$TMP/ro"
+[ -z "$o1$o2" ]; check "unwritable state folder does not fire every stop" $?
 
 # 18. A session id with path characters cannot escape the data folder.
 out="$(run '../../evil' "$TMP/t2.jsonl")"

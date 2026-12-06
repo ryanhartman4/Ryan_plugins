@@ -11,11 +11,14 @@
 # A hook cannot read the compaction window, so the script picks it in order:
 #   1. the plugin's saved compact_window_tokens setting
 #   2. CLAUDE_CODE_AUTO_COMPACT_WINDOW (a number, or with k or M)
-#   3. this session's last auto-compaction point, from the transcript
-#   4. the model's full window (1M, or 200K with CLAUDE_CODE_DISABLE_1M_CONTEXT)
-#      when auto-compaction is switched off
-#   5. 400K, the documented "auto" window for current 1M models, or 200K with
-#      CLAUDE_CODE_DISABLE_1M_CONTEXT
+#   3. in the user settings file, the model's modelSettings autoCompactWindow
+#      (what /autocompact saves), then the top-level autoCompactWindow
+#   4. this session's last auto-compaction point, from the transcript
+#   5. the model's full window when auto-compaction is switched off
+#   6. the default: 400K, the documented "auto" window, for current 1M models;
+#      200K for older models and with CLAUDE_CODE_DISABLE_1M_CONTEXT
+# The model comes from the transcript. Fable, Opus 4.7 and later, Sonnet 5 and
+# later, and Haiku 5.5 and later have the 1M window; other Claude models 200K.
 # A guess that is too small makes the handoff come early, which is harmless.
 # One that is too large makes it come after compaction, which defeats it.
 #
@@ -57,8 +60,20 @@ session="$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)"
 transcript="$(printf '%s' "$input" | jq -r '.transcript_path // empty' 2>/dev/null)"
 [ -n "$session" ] && [ -f "$transcript" ] || exit 0
 
-if is_set "${CLAUDE_CODE_DISABLE_1M_CONTEXT:-}"; then model_window=200000; auto_window=200000
-else model_window=1000000; auto_window=400000; fi
+# The session's model, from its last main-thread reply.
+model="$(tail -n 400 "$transcript" 2>/dev/null |
+  jq -r 'select(.type == "assistant" and (.isSidechain // false) == false) | .message.model // empty | select(startswith("claude"))' 2>/dev/null |
+  tail -n 1)"
+case "$model" in
+  '' | *fable* | *opus-4-[7-9]* | *opus-[5-9]* | *sonnet-[5-9]* | *haiku-[5-9]*) native_1m=1 ;;
+  *) native_1m=0 ;;
+esac
+if [ "$native_1m" = 1 ] && ! is_set "${CLAUDE_CODE_DISABLE_1M_CONTEXT:-}"; then
+  model_window=1000000; auto_window=400000
+else
+  model_window=200000; auto_window=200000
+fi
+settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
 
 window="$(tokens_of "${CLAUDE_PLUGIN_OPTION_COMPACT_WINDOW_TOKENS:-}")"
 is_int "$window" && [ "$window" -ge 50000 ] || window=""
@@ -66,16 +81,19 @@ if [ -z "$window" ]; then
   window="$(tokens_of "${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}")"
   is_int "$window" && [ "$window" -ge 50000 ] || window=""
 fi
+if [ -z "$window" ] && [ -f "$settings" ]; then
+  window="$(tokens_of "$(jq -r --arg m "$model" '(.modelSettings[$m].autoCompactWindow // .modelSettings[($m | sub("\\[1m\\]$"; ""))].autoCompactWindow // .autoCompactWindow // empty) | tostring' "$settings" 2>/dev/null)")"
+  is_int "$window" && [ "$window" -ge 50000 ] || window=""
+fi
 if [ -z "$window" ]; then
   # The last auto-compaction's size. Idle compaction also reports "auto" and
-  # can run far below the window, so small values are ignored.
+  # can run below the window; that only makes the handoff come early.
   window="$(grep -F '"compact_boundary"' "$transcript" 2>/dev/null |
     jq -r 'select(.compactMetadata.trigger == "auto") | .compactMetadata.preTokens // empty' 2>/dev/null |
     grep -E '^[0-9]+$' | tail -n 1)"
-  is_int "$window" && [ "$window" -ge 150000 ] || window=""
+  is_int "$window" && [ "$window" -ge 50000 ] || window=""
 fi
 if [ -z "$window" ]; then
-  settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
   if is_set "${DISABLE_AUTO_COMPACT:-}" ||
     [ "$(jq -r '.autoCompactEnabled' "$settings" 2>/dev/null)" = "false" ]; then
     window="$model_window"
@@ -104,7 +122,7 @@ if [ "$percent" -lt "$threshold" ]; then
 fi
 
 [ -e "$state" ] && exit 0
-mkdir -p "$state_dir" 2>/dev/null && : > "$state" 2>/dev/null
+mkdir -p "$state_dir" 2>/dev/null && : > "$state" 2>/dev/null || exit 0
 
 # Thousands separators, portable across BSD and GNU tools.
 commas() { awk -v n="$1" 'BEGIN { s = ""; while (length(n) > 3) { s = "," substr(n, length(n) - 2) s; n = substr(n, 1, length(n) - 3) } print n s }'; }

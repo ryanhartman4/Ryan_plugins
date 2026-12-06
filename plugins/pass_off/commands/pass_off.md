@@ -30,7 +30,7 @@ Write the plan's path to `.pass_off/active-plan` if the marker is missing or nam
 
 ## Step 3: Gather what the conversation holds
 
-Reread the conversation from the start. If compaction already ran in this session, the summary holds the early part. The user's earlier messages are also saved word for word in `.pass_off/sessions/<session id>/user-messages.md`: read that file for their exact words. Collect:
+Reread the conversation from the start. If compaction already ran in this session, the summary holds the early part. The user's earlier messages are also saved word for word: the post-compaction reload names the file, and otherwise it is the newest `user-messages.md` under `.pass_off/sessions/` (`ls -t .pass_off/sessions/*/user-messages.md`). Read it for their exact words. Collect:
 
 - decisions and the reason for each
 - approaches tried and rejected, and why each failed

@@ -193,6 +193,90 @@ check "keeps the newest ten summaries" $?
 # 22. An empty summary writes nothing.
 save s22 "" ; [ ! -e "$P/.pass_off/sessions/s22" ]; check "empty summary writes nothing" $?
 
+# --- Review findings ---------------------------------------------------------------
+
+# 23. App events, CI events, and artifact context are not user messages; the user's text beside them is.
+R="$TMP/review.jsonl"
+{
+  u 2026-12-03T09:00:00Z '"<system-reminder>\nx\n</system-reminder><side-sessions-event>SIDE-EVENT-BODY</side-sessions-event>"'
+  u 2026-12-03T09:01:00Z '"<ci-monitor-event>CI-EVENT-BODY</ci-monitor-event>"'
+  u 2026-12-03T09:02:00Z '"<artifact-view-context artifact=\"8f7c\">{\"slug\":\"ART-CONTEXT\"}</artifact-view-context>\nmake the header bigger"'
+  u 2026-12-03T09:03:00Z '"<command-name>/pass_off:pass_off</command-name>\n<command-args>fix the <div> layout and keep width < 80</command-args>"'
+  u 2026-12-03T09:04:00Z '"<bash-input>sort < names.txt</bash-input><bash-stdout>x</bash-stdout>"'
+  u 2026-12-03T09:05:00Z '"<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>PR 3</command-args>"'
+  u 2026-12-03T09:06:00Z '"I typed <system-reminder> as plain text with no closing tag"'
+} > "$R"
+snap s23 "$R" > /dev/null
+f="$(cat "$P/.pass_off/sessions/s23/user-messages.md")"
+! has "$f" "SIDE-EVENT-BODY" && ! has "$f" "CI-EVENT-BODY" && ! has "$f" "ART-CONTEXT" && has "$f" "make the header bigger" &&
+  has "$f" "5 messages saved"
+check "app events dropped, text beside artifact context kept" $?
+
+# 24. Command arguments and shell input keep a < sign; the older command format is shortened too.
+has "$f" "/pass_off:pass_off fix the <div> layout and keep width < 80" && has "$f" "! sort < names.txt" && has "$f" "/review PR 3"
+check "commands with < and the older format are kept" $?
+
+# 25. A tag the user typed with no closing tag stays as typed.
+has "$f" "I typed <system-reminder> as plain text with no closing tag"; check "unclosed tag text kept" $?
+
+# 26. A 2 MB paste full of unclosed tags and whitespace finishes quickly.
+big="$(awk 'BEGIN { for (i = 0; i < 20000; i++) printf "<system-reminder> word "; for (i = 0; i < 120000; i++) printf " " ; printf "end" }')"
+u 2026-12-03T10:00:00Z "$(jq -n --arg s "$big" '$s')" > "$TMP/paste.jsonl"
+t0=$(date +%s); snap s26 "$TMP/paste.jsonl" > /dev/null; t1=$(date +%s)
+[ $((t1 - t0)) -lt 15 ] && [ -f "$P/.pass_off/sessions/s26/user-messages.md" ]; check "odd 2 MB paste takes under 15 s ($((t1 - t0)) s)" $?
+
+# 27. Reload: a first message longer than the limit is cut and shown, not skipped.
+long="$(awk 'BEGIN { for (i = 0; i < 2000; i++) printf "LONGWORD " }')"
+{ u 2026-12-03T11:00:00Z '"short older message"'; u 2026-12-03T11:01:00Z "$(jq -n --arg s "$long" '$s')"; } > "$TMP/longfirst.jsonl"
+snap s27 "$TMP/longfirst.jsonl" > /dev/null
+out="$(reload s27 compact)"
+has "$out" "LONGWORD LONGWORD" && has "$out" "[cut]" && [ "$(printf '%s' "$out" | wc -c)" -lt 10000 ]
+check "reload cuts a long first message instead of skipping it" $?
+
+# 28. A live session folder older than 30 days is not pruned.
+mkdir -p "$P/.pass_off/sessions/s28"; echo keep > "$P/.pass_off/sessions/s28/summary-old.md"; touch -t 202001010000 "$P/.pass_off/sessions/s28"
+out="$(snap s28)"
+[ -f "$P/.pass_off/sessions/s28/summary-old.md" ] && [ -f "$P/.pass_off/sessions/s28/user-messages.md" ] && has "$out" "s28/user-messages.md"
+check "aged live session folder survives" $?
+
+# 29. Steering finds the plan marker from a subfolder, like reload-plan.sh.
+mkdir -p "$P/src/deep" "$P/docs"; echo plan > "$P/docs/plan.md"; echo "docs/plan.md" > "$P/.pass_off/active-plan"
+out="$(jq -n --arg t "$T" --arg c "$P/src/deep" '{session_id:"s29", transcript_path:$t, cwd:$c, trigger:"auto"}' | bash "$SCRIPTS/precompact-snapshot.sh")"
+rm -f "$P/.pass_off/active-plan"
+has "$out" "The active plan is $P/docs/plan.md"; check "steering finds the plan from a subfolder" $?
+
+# 30. Two compactions in one second keep both summaries.
+save s30 "ONE"; save s30 "TWO"
+[ "$(ls "$P/.pass_off/sessions/s30"/summary-*.md | wc -l | tr -d ' ')" -eq 2 ]; check "same-second summaries both kept" $?
+
+# 31. With GNU-style stat and date (Linux), the handoff time still appears.
+SHIM="$TMP/gnu"; mkdir -p "$SHIM"
+cat > "$SHIM/stat" <<'SH'
+#!/bin/bash
+# GNU stat: -c %Y prints epoch; -f means "file system" and prints text.
+if [ "$1" = "-c" ]; then exec /usr/bin/stat -f %m "$3"; fi
+if [ "$1" = "-f" ]; then echo "  File: \"$3\""; echo "    ID: 0 Namelen: 255"; exit 0; fi
+exec /usr/bin/stat "$@"
+SH
+cat > "$SHIM/date" <<'SH'
+#!/bin/bash
+# GNU date: --version works, -d @EPOCH formats, -r takes a file.
+case "$1" in
+  --version) echo "date (GNU coreutils) 9.4"; exit 0 ;;
+  -d) e="${2#@}"; shift 2; exec /bin/date -r "$e" "$@" ;;
+  -r) [ -e "$2" ] || { echo "date: $2: No such file" >&2; exit 1; }; f="$2"; shift 2; exec /bin/date -r "$(/usr/bin/stat -f %m "$f")" "$@" ;;
+  *) exec /bin/date "$@" ;;
+esac
+SH
+chmod +x "$SHIM/stat" "$SHIM/date"
+echo "handoff body" > "$P/docs/HANDOFF_gnu.md"; echo "docs/HANDOFF_gnu.md" > "$P/.pass_off/active-handoff"
+want="$(/bin/date -r "$(/usr/bin/stat -f %m "$P/docs/HANDOFF_gnu.md")" '+%Y-%m-%d %H:%M')"
+o1="$(PATH="$SHIM:$PATH" snap s31)"
+o2="$(jq -n --arg c "$P" '{cwd:$c, source:"compact"}' | PATH="$SHIM:$PATH" bash "$SCRIPTS/reload-plan.sh" handoff 2>&1)"
+rm -f "$P/.pass_off/active-handoff"
+has "$o1" "written $want" && has "$o2" "Written: $want" && has "$o2" "Handoff file:" && ! has "$o2" "syntax error"
+check "GNU stat and date give the handoff time" $?
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

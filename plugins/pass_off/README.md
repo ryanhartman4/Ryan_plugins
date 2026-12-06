@@ -60,11 +60,12 @@ A hook cannot read where auto-compaction will run, so the script picks the point
 
 1. the plugin's **Auto-compaction point** setting, if saved
 2. `CLAUDE_CODE_AUTO_COMPACT_WINDOW`
-3. where this session last auto-compacted, from the transcript
-4. the model's full window (1M, or 200K with `CLAUDE_CODE_DISABLE_1M_CONTEXT`) when auto-compaction is switched off
-5. 400K, the documented `auto` window for current 1M models (200K with `CLAUDE_CODE_DISABLE_1M_CONTEXT`)
+3. in `~/.claude/settings.json`: the value `/autocompact` saved for the session's model, then `autoCompactWindow`
+4. where this session last auto-compacted, from the transcript
+5. the model's full window when auto-compaction is switched off
+6. the default: 400K, the documented `auto` window, for models with a 1M window (Fable, Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and later); 200K for older models and with `CLAUDE_CODE_DISABLE_1M_CONTEXT`
 
-A guess that is too small makes the handoff come early, which is harmless. If you ran `/autocompact 1M`, the first handoff in each session comes early. Save the setting as 1000000 to fix it.
+A guess that is too small makes the handoff come early, which is harmless. A window set in a project's settings files is not read; save the plugin setting if the handoff comes late.
 
 Two settings, in `/config` or when the plugin is enabled:
 
@@ -77,7 +78,7 @@ Two settings, in `/config` or when the plugin is enabled:
 
 Three hooks run around each compaction. None needs the model, and none blocks compaction.
 
-- **Before** (`scripts/precompact-snapshot.sh`, `PreCompact`): copies every message the user typed, newest first, up to about 240,000 characters (Codex keeps 64,000 tokens), into `.pass_off/sessions/<session id>/user-messages.md`. It skips tool results, hook output, system reminders, and messages from subagents and other sessions. Then it prints instructions for the summary: quote the user's standing instructions word for word, list decisions with reasons, list rejected approaches, state what was in flight, separate verified from assumed, drop stale cautions, and name the plan and handoff files. Claude Code adds that output to the summary prompt.
+- **Before** (`scripts/precompact-snapshot.sh`, `PreCompact`): copies every message the user typed, newest first, up to about 240,000 characters (Codex keeps 64,000 tokens), into `.pass_off/sessions/<session id>/user-messages.md`. It skips tool results, hook output, system reminders, app events, and messages from subagents and other sessions. Then it prints instructions for the summary: quote the user's standing instructions word for word, list decisions with reasons, list rejected approaches, state what was in flight, separate verified from assumed, drop stale cautions, and name the plan and handoff files. Claude Code adds that output to the summary prompt.
 - **After** (`scripts/reload-messages.sh`, `SessionStart` on `compact`): prints the newest 8,000 characters of the saved messages, so the user's exact words sit beside the summary, and gives the path to the rest.
 - **Saved summary** (`scripts/postcompact-save.sh`, `PostCompact`): writes the summary to `.pass_off/sessions/<session id>/summary-<time>.md` and keeps the newest ten.
 
@@ -104,7 +105,7 @@ bash tests/test-handoff-trigger.sh
 bash tests/test-compaction.sh
 ```
 
-Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, nineteen the trigger, and twenty-three the compaction hooks.
+Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, twenty-four the trigger, and thirty-two the compaction hooks, including GNU `stat` and `date` stand-ins for Linux.
 
 ## Limits
 
