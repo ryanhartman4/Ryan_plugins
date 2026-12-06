@@ -1,7 +1,7 @@
 {
   "name": "pass_off",
-  "description": "Keep a plan and a handoff alive across compaction and sessions: a reload hook, an automatic handoff at a context threshold, and the /pass_off handoff command",
-  "version": "2.1.0",
+  "description": "Keep a plan, a handoff, and the user's own words alive across compaction: reload hooks, an automatic handoff before auto-compaction, a pre-compaction snapshot, and the /pass_off command",
+  "version": "2.2.0",
   "author": {
     "name": "Ryan Hartman",
     "email": "ryan@theryanhartman.com"
@@ -10,17 +10,16 @@
     "threshold_percent": {
       "type": "number",
       "title": "Handoff threshold (%)",
-      "description": "When the context window passes this percentage, Claude writes a handoff before its next stop. Once per stretch of work; it re-arms after compaction.",
+      "description": "When the session passes this percentage of the way to its next auto-compaction, Claude writes a handoff before its next stop. Once per stretch of work; it re-arms after compaction.",
       "default": 60,
       "min": 10,
       "max": 95
     },
-    "context_window_tokens": {
+    "compact_window_tokens": {
       "type": "number",
-      "title": "Context window size (tokens)",
-      "description": "The model's context window. Current Opus, Sonnet, and Fable models use 1,000,000. Set 200,000 for a model with a 200K window.",
-      "default": 1000000,
-      "min": 100000,
+      "title": "Auto-compaction point (tokens)",
+      "description": "Leave empty to detect it. Set it only if the handoff comes too early or too late: the context size at which your sessions auto-compact, such as 1000000 after /autocompact 1M.",
+      "min": 50000,
       "max": 10000000
     }
   }

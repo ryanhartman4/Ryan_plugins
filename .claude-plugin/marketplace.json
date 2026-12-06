@@ -31,10 +31,10 @@
     },
     {
       "name": "pass_off",
-      "description": "Keep a plan and a handoff alive across compaction and sessions: a reload hook, an automatic handoff at a context threshold, and the /pass_off handoff command",
+      "description": "Keep a plan, a handoff, and the user's own words alive across compaction: reload hooks, an automatic handoff before auto-compaction, a pre-compaction snapshot, and the /pass_off command",
       "source": "./plugins/pass_off",
       "category": "productivity",
-      "version": "2.1.0",
+      "version": "2.2.0",
       "author": {
         "name": "Ryan Hartman",
         "email": "ryan@theryanhartman.com"

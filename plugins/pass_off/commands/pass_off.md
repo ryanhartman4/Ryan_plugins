@@ -30,7 +30,7 @@ Write the plan's path to `.pass_off/active-plan` if the marker is missing or nam
 
 ## Step 3: Gather what the conversation holds
 
-Reread the conversation from the start. Collect:
+Reread the conversation from the start. If compaction already ran in this session, the summary holds the early part. The user's earlier messages are also saved word for word: the post-compaction reload names the file, and otherwise it is the newest `user-messages.md` under `.pass_off/sessions/` (`ls -t .pass_off/sessions/*/user-messages.md`). Read it for their exact words. Collect:
 
 - decisions and the reason for each
 - approaches tried and rejected, and why each failed
@@ -79,9 +79,19 @@ next session from repeating failed work.>
 
 ## Gotchas
 <Anything that cost time or would surprise a newcomer.>
+
+## Rules in force
+<Each rule the next session must follow: its scope, its reason, and where it
+came from. Then the steps that need no approval from the user.>
 ```
 
 Write for a reader who lacks all context. Name the file, give the number, show the command. Leave out any section that would be empty. A recap of the diff adds nothing, since the reader can run `git diff`.
+
+The next session will follow this file closely, so keep its rules lean:
+
+- Drop any caution or warning whose reason no longer holds. If an earlier handoff carried one forward, check its reason before copying it. A stale "never do X" stops the next session from doing X when X has become the right move.
+- Give each rule you keep its scope and its reason: "Do not push to main: the user reviews every PR" in place of "never push".
+- Name the steps that need no approval, so the next session does not stop to ask about them.
 
 Write the handoff's path to `.pass_off/active-handoff`, replacing what was there. Older handoff files stay on disk as history.
 

@@ -26,6 +26,8 @@
 # always arrives. Plan and handoff run as two hook commands, so each gets its
 # own cap.
 
+. "$(dirname "$0")/lib.sh"
+
 MAX_CHARS="${RELOAD_PLAN_MAX_CHARS:-9000}"
 EXCERPT_CHARS="${RELOAD_PLAN_EXCERPT_CHARS:-6000}"
 
@@ -88,10 +90,9 @@ if [ "$kind" = "plan" ]; then
   echo "Plan file: $path"
 else
   # A handoff describes one moment, so say how old it is.
-  mtime="$(stat -f %m "$path" 2>/dev/null || stat -c %Y "$path" 2>/dev/null)"
   written="unknown time"
-  if [ -n "$mtime" ]; then
-    stamp="$(date -r "$mtime" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$mtime" '+%Y-%m-%d %H:%M' 2>/dev/null)"
+  if mtime="$(pass_off_mtime "$path")"; then
+    stamp="$(pass_off_date "$mtime" '%Y-%m-%d %H:%M')"
     mins=$(( ($(date +%s) - mtime) / 60 ))
     if [ "$mins" -lt 60 ]; then age="$mins minutes ago"
     elif [ "$mins" -lt 2880 ]; then age="$((mins / 60)) hours ago"
