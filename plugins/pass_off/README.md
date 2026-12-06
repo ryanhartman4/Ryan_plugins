@@ -105,7 +105,7 @@ bash tests/test-handoff-trigger.sh
 bash tests/test-compaction.sh
 ```
 
-Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, twenty-four the trigger, and thirty-two the compaction hooks, including GNU `stat` and `date` stand-ins for Linux.
+Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, twenty-five the trigger, and thirty-three the compaction hooks, including GNU `stat` and `date` stand-ins for Linux.
 
 ## Limits
 

@@ -91,7 +91,7 @@ if [ -z "$window" ]; then
   window="$(grep -F '"compact_boundary"' "$transcript" 2>/dev/null |
     jq -r 'select(.compactMetadata.trigger == "auto") | .compactMetadata.preTokens // empty' 2>/dev/null |
     grep -E '^[0-9]+$' | tail -n 1)"
-  is_int "$window" && [ "$window" -ge 50000 ] || window=""
+  is_int "$window" && [ "$window" -ge 100000 ] || window=""
 fi
 if [ -z "$window" ]; then
   if is_set "${DISABLE_AUTO_COMPACT:-}" ||
@@ -113,16 +113,24 @@ is_int "$tokens" && [ "$tokens" -gt 0 ] || exit 0
 
 percent=$((tokens * 100 / window))
 
+# The fired-once record lives in the plugin data folder. If that folder is not
+# writable, a temp folder holds it instead.
+name="handoff-fired-$(printf '%s' "$session" | tr -c 'A-Za-z0-9_-' '_')"
 state_dir="${CLAUDE_PLUGIN_DATA:-${TMPDIR:-/tmp}/pass_off}"
-state="$state_dir/handoff-fired-$(printf '%s' "$session" | tr -c 'A-Za-z0-9_-' '_')"
+state="$state_dir/$name"
+fallback_dir="${TMPDIR:-/tmp}/pass_off"
+fallback="$fallback_dir/$name"
 
 if [ "$percent" -lt "$threshold" ]; then
-  rm -f "$state" 2>/dev/null
+  rm -f "$state" "$fallback" 2>/dev/null
   exit 0
 fi
 
-[ -e "$state" ] && exit 0
-mkdir -p "$state_dir" 2>/dev/null && : > "$state" 2>/dev/null || exit 0
+[ -e "$state" ] || [ -e "$fallback" ] && exit 0
+if ! { mkdir -p "$state_dir" 2>/dev/null && : > "$state" 2>/dev/null; }; then
+  # If neither folder is writable, stay silent rather than ask at every stop.
+  mkdir -p "$fallback_dir" 2>/dev/null && : > "$fallback" 2>/dev/null || exit 0
+fi
 
 # Thousands separators, portable across BSD and GNU tools.
 commas() { awk -v n="$1" 'BEGIN { s = ""; while (length(n) > 3) { s = "," substr(n, length(n) - 2) s; n = substr(n, 1, length(n) - 3) } print n s }'; }

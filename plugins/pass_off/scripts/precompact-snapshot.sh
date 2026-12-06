@@ -56,14 +56,19 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
         elif type == "array" then
           [ .[] | if .type == "text" then .text elif .type == "image" then "[image]" else empty end ] | join("\n")
         else "" end;
+      # These helpers cut with split and join only. jq 1.7.1, the macOS system
+      # jq, counts index() in bytes but slices in characters, so cutting at an
+      # index() offset garbles any text with a non-ASCII character before it.
+      #
       # Remove every <tag ...>...</tag> block, with or without attributes. An
       # opener with no closer, or a longer tag name, stays as typed.
       def strip_tag($t):
         ("<" + $t) as $o | ("</" + $t + ">") as $c
         | split($o)
         | .[0] + (.[1:] | map(
-            if (startswith(">") or startswith(" ")) and index($c) then .[(index($c) + ($c | length)):]
-            else $o + . end) | join(""));
+            split($c) as $parts
+            | if (startswith(">") or startswith(" ")) and ($parts | length) > 1 then ($parts[1:] | join($c))
+              else $o + . end) | join(""));
       # Trim whitespace at both ends.
       def trimws:
         explode as $e
@@ -71,12 +76,13 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
         | if ($k | length) == 0 then "" else ($e[$k[0]:($k[-1] + 1)] | implode) end;
       # Text between the first $o and the next $c, or "" when $o is missing.
       def between($o; $c):
-        if index($o) then .[(index($o) + ($o | length)):] | (if index($c) then .[:index($c)] else . end) else "" end;
+        split($o) as $p | if ($p | length) > 1 then ($p[1:] | join($o) | split($c) | .[0]) else "" end;
       # Blocks the app or harness adds to a user turn; none of them is typed by the user.
       def clean:
         .[0:300000]
         | strip_tag("system-reminder") | strip_tag("side-sessions-event")
         | strip_tag("ci-monitor-event") | strip_tag("artifact-view-context")
+        | split("<artifact-content-authored-by-others/>") | join("")
         | trimws;
       def shorten:
         if startswith("<command-") then

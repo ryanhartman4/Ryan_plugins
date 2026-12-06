@@ -249,6 +249,23 @@ has "$out" "The active plan is $P/docs/plan.md"; check "steering finds the plan 
 save s30 "ONE"; save s30 "TWO"
 [ "$(ls "$P/.pass_off/sessions/s30"/summary-*.md | wc -l | tr -d ' ')" -eq 2 ]; check "same-second summaries both kept" $?
 
+# 30b. Non-ASCII text before a cut point is not garbled (jq counts index() in bytes).
+N="$TMP/nonascii.jsonl"
+{
+  u 2026-12-04T09:00:00Z '"<system-reminder>Note — don’t reply “yes” … ✓</system-reminder>Never push to main."'
+  u 2026-12-04T09:01:00Z '"<command-name>/plan</command-name>\n<command-args>café menu — naïve résumé parser</command-args>"'
+  u 2026-12-04T09:02:00Z '"<command-message>review … the auth module</command-message>\n<command-name>/review</command-name>\n<command-args>the auth module</command-args>"'
+  u 2026-12-04T09:03:00Z '"<artifact-view-context artifact=\"é\">ünïcode “context”</artifact-view-context>Résumé: keep the “Café” wording"'
+  u 2026-12-04T09:04:00Z '"<artifact-content-authored-by-others/>Plain request after a marker"'
+} > "$N"
+snap s30b "$N" > /dev/null
+f="$(cat "$P/.pass_off/sessions/s30b/user-messages.md")"
+has "$f" "
+Never push to main." && has "$f" "/plan café menu — naïve résumé parser" && has "$f" "/review the auth module" &&
+  has "$f" "Résumé: keep the “Café” wording" && has "$f" "
+Plain request after a marker" && ! has "$f" "</comm" && ! has "$f" "ünïcode" && ! has "$f" "authored-by-others"
+check "non-ASCII text is cut cleanly" $?
+
 # 31. With GNU-style stat and date (Linux), the handoff time still appears.
 SHIM="$TMP/gnu"; mkdir -p "$SHIM"
 cat > "$SHIM/stat" <<'SH'

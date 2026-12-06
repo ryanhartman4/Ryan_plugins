@@ -107,6 +107,11 @@ has "$out" "66%" && has "$out" "about 967,000"; check "learns the window from a 
 out="$(run s11 "$TMP/t11.jsonl")"
 has "$out" "about 400,000"; check "ignores manual and tiny compaction points" $?
 
+# 11a. A learned point under 100,000 is ignored: idle compaction, not the window.
+{ boundary auto 60000; reply 40000; } > "$TMP/t11a.jsonl"
+out="$(run s11a "$TMP/t11a.jsonl")"
+[ -z "$out" ]; check "learned point under 100K ignored" $?
+
 # 11b. A small real auto-compaction point, such as 120,000, is learned.
 { boundary auto 120000; reply 30000; reply 80000; } > "$TMP/t11b.jsonl"
 out="$(run s11b "$TMP/t11b.jsonl")"
@@ -168,11 +173,21 @@ echo '{"type":"user","message":{"role":"user","content":"hi"}}' > "$TMP/t17.json
 out="$(run s17 "$TMP/t17.jsonl")"
 [ -z "$out" ]; check "no usage yet is silent" $?
 
-# 17b. If the fired-once record cannot be written, it stays silent instead of firing every stop.
-mkdir -p "$TMP/ro"; chmod 500 "$TMP/ro"
-o1="$(CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17b "$TMP/t2.jsonl")"; o2="$(CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17b "$TMP/t2.jsonl")"
+# 17b. Unwritable plugin data folder: falls back to a temp folder, fires once, not every stop.
+mkdir -p "$TMP/ro" "$TMP/tmpdir"; chmod 500 "$TMP/ro"
+o1="$(TMPDIR="$TMP/tmpdir" CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17b "$TMP/t2.jsonl")"
+o2="$(TMPDIR="$TMP/tmpdir" CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17b "$TMP/t2.jsonl")"
+# Both folders unwritable: silent.
+mkdir -p "$TMP/ro2"; chmod 500 "$TMP/ro2"
+o3="$(TMPDIR="$TMP/ro2" CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17c "$TMP/t2.jsonl")"
+chmod 700 "$TMP/ro" "$TMP/ro2"
+# After compaction (a turn below the threshold) it re-arms and fires again.
+chmod 500 "$TMP/ro"
+TMPDIR="$TMP/tmpdir" CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17b "$TMP/t4.jsonl" > /dev/null
+o4="$(TMPDIR="$TMP/tmpdir" CLAUDE_PLUGIN_DATA="$TMP/ro/sub" run s17b "$TMP/t2.jsonl")"
 chmod 700 "$TMP/ro"
-[ -z "$o1$o2" ]; check "unwritable state folder does not fire every stop" $?
+has "$o1" "pass_off:pass_off" && [ -z "$o2" ] && [ -z "$o3" ] && has "$o4" "pass_off:pass_off"
+check "unwritable data folder falls back, fires once, re-arms" $?
 
 # 18. A session id with path characters cannot escape the data folder.
 out="$(run '../../evil' "$TMP/t2.jsonl")"
