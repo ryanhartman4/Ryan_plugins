@@ -9,7 +9,9 @@ Compaction replaces a conversation with a summary. The summary drops the sentenc
 - **Reloads the plan.** After every compaction and every resume, a hook prints the active plan into the new context.
 - **Reloads the latest handoff.** The same hook prints the most recent handoff, with its age.
 - **Writes handoffs.** `/pass_off:pass_off` writes a tactical handoff from the conversation and tests it with a reader that has no context.
-- **Writes one on its own at 60%.** When the context window passes 60% full, a hook has Claude write a handoff before it next stops. It fires once, then re-arms after the next compaction.
+- **Writes one on its own at 60%.** When the session is 60% of the way to its next auto-compaction, a hook has Claude write a handoff before it next stops. It fires once, then re-arms after the next compaction.
+- **Keeps the user's words.** Just before every compaction, a hook saves the user's own messages word for word and steers the summary. After compaction, the newest of those messages come back unparaphrased.
+- **Keeps each summary.** After every compaction, a hook saves the summary Claude Code wrote, so you can check what it kept.
 - **States the rules.** At every session start, a hook tells Claude to keep the plan and its marker current.
 
 ## Two files, two jobs
@@ -21,11 +23,7 @@ Compaction replaces a conversation with a summary. The summary drops the sentenc
 | Marker | `.pass_off/active-plan` | `.pass_off/active-handoff` |
 | Written by | Claude, as work proceeds | `/pass_off:pass_off` |
 
-Each marker sits in the project root and holds one line: the file's path, relative to that root. The markers are local state. Add them to your global gitignore:
-
-```bash
-printf '**/.pass_off/\n' >> ~/.config/git/ignore
-```
+Each marker sits in `.pass_off/` in the project root and holds one line: the file's path, relative to that root. Everything the plugin writes lives in `.pass_off/`. The hooks put a `.gitignore` inside it, so git ignores the folder with no setup.
 
 ## Installation
 
@@ -53,19 +51,41 @@ The automatic trigger runs it at 60%. Run it by hand too before you compact by h
 
 `scripts/handoff-trigger.sh` runs on the `Stop` event, when Claude finishes a turn.
 
-- Claude Code gives hooks no context-usage figure. The script estimates it from the session transcript: the last main-thread reply's `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens`, the sum the status line uses, divided by the window size. Those transcript fields are not a documented interface. If they disappear, the trigger goes silent and everything else keeps working.
+- Claude Code gives hooks no context-usage figure. The script estimates it from the session transcript: the last main-thread reply's `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens`, the sum the status line uses, divided by the auto-compaction point. Those transcript fields are not a documented interface. If they disappear, the trigger goes silent and everything else keeps working.
 - Past the threshold it hands Claude a note: write a handoff with `pass_off:pass_off`, tell the user where it is, and stop.
 - It fires once per stretch of work. A later turn below the threshold, such as the first one after a compaction, re-arms it.
 - It checks only at the end of a turn. One very long turn can cross the threshold and reach compaction before it checks.
+
+A hook cannot read where auto-compaction will run, so the script picks the point in this order:
+
+1. the plugin's **Auto-compaction point** setting, if saved
+2. `CLAUDE_CODE_AUTO_COMPACT_WINDOW`
+3. where this session last auto-compacted, from the transcript
+4. the model's full window (1M, or 200K with `CLAUDE_CODE_DISABLE_1M_CONTEXT`) when auto-compaction is switched off
+5. 400K, the documented `auto` window for current 1M models (200K with `CLAUDE_CODE_DISABLE_1M_CONTEXT`)
+
+A guess that is too small makes the handoff come early, which is harmless. If you ran `/autocompact 1M`, the first handoff in each session comes early. Save the setting as 1000000 to fix it.
 
 Two settings, in `/config` or when the plugin is enabled:
 
 | Setting | Default | Notes |
 |---|---|---|
 | Handoff threshold (%) | 60 | 10 to 95 |
-| Context window size (tokens) | 1,000,000 | Current Opus, Sonnet, and Fable models use 1M. Set 200,000 for a 200K model. With no value and `CLAUDE_CODE_DISABLE_1M_CONTEXT` set, the script assumes 200,000. |
+| Auto-compaction point (tokens) | detected | Leave empty unless the handoff comes too early or too late |
 
-## The hook
+## At compaction
+
+Three hooks run around each compaction. None needs the model, and none blocks compaction.
+
+- **Before** (`scripts/precompact-snapshot.sh`, `PreCompact`): copies every message the user typed, newest first, up to about 240,000 characters (Codex keeps 64,000 tokens), into `.pass_off/sessions/<session id>/user-messages.md`. It skips tool results, hook output, system reminders, and messages from subagents and other sessions. Then it prints instructions for the summary: quote the user's standing instructions word for word, list decisions with reasons, list rejected approaches, state what was in flight, separate verified from assumed, drop stale cautions, and name the plan and handoff files. Claude Code adds that output to the summary prompt.
+- **After** (`scripts/reload-messages.sh`, `SessionStart` on `compact`): prints the newest 8,000 characters of the saved messages, so the user's exact words sit beside the summary, and gives the path to the rest.
+- **Saved summary** (`scripts/postcompact-save.sh`, `PostCompact`): writes the summary to `.pass_off/sessions/<session id>/summary-<time>.md` and keeps the newest ten.
+
+Session folders untouched for 30 days are deleted.
+
+Blocking compaction until a handoff exists is left out on purpose. The hook cannot tell an early compaction from one recovering after the context limit, and blocking the second kind fails the request.
+
+## The plan and handoff reload
 
 `scripts/reload-plan.sh` runs on the `SessionStart` event for the `compact` and `resume` sources, once for the plan and once for the handoff.
 
@@ -81,9 +101,10 @@ Two settings, in `/config` or when the plugin is enabled:
 ```bash
 bash tests/test-reload-plan.sh
 bash tests/test-handoff-trigger.sh
+bash tests/test-compaction.sh
 ```
 
-Run from the plugin folder. Twenty-three cases cover the reload hook and fifteen cover the trigger.
+Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, nineteen the trigger, and twenty-three the compaction hooks.
 
 ## Limits
 
