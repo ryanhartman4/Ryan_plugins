@@ -17,8 +17,9 @@
 #   5. the model's full window when auto-compaction is switched off
 #   6. the default: 400K, the documented "auto" window, for current 1M models;
 #      200K for older models and with CLAUDE_CODE_DISABLE_1M_CONTEXT
-# The model comes from the transcript. Fable, Opus 4.7 and later, Sonnet 5 and
-# later, and Haiku 5.5 and later have the 1M window; other Claude models 200K.
+# The model comes from the transcript. Fable, Mythos, Opus 4.7 and later,
+# Sonnet 5 and later, and Haiku 5.5 and later have the 1M window; other Claude
+# models 200K.
 # A guess that is too small makes the handoff come early, which is harmless.
 # One that is too large makes it come after compaction, which defeats it.
 #
@@ -65,7 +66,7 @@ model="$(tail -n 400 "$transcript" 2>/dev/null |
   jq -r 'select(.type == "assistant" and (.isSidechain // false) == false) | .message.model // empty | select(startswith("claude"))' 2>/dev/null |
   tail -n 1)"
 case "$model" in
-  '' | *fable* | *opus-4-[7-9]* | *opus-[5-9]* | *sonnet-[5-9]* | *haiku-[5-9]*) native_1m=1 ;;
+  '' | *fable* | *mythos* | *opus-4-[7-9]* | *opus-[5-9]* | *sonnet-[5-9]* | *haiku-[5-9]*) native_1m=1 ;;
   *) native_1m=0 ;;
 esac
 if [ "$native_1m" = 1 ] && ! is_set "${CLAUDE_CODE_DISABLE_1M_CONTEXT:-}"; then

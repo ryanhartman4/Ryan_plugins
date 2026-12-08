@@ -1,7 +1,7 @@
 {
   "name": "pass_off",
   "description": "Keep a plan, a handoff, and the user's own words alive across compaction: reload hooks, an automatic handoff before auto-compaction, a pre-compaction snapshot, and the /pass_off command",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "author": {
     "name": "Ryan Hartman",
     "email": "ryan@theryanhartman.com"
