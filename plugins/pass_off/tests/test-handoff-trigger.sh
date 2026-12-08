@@ -149,6 +149,11 @@ has "$out" "65%" && has "$out" "about 1,000,000"; check "modelSettings autoCompa
 out="$(run s13e "$TMP/t13e.jsonl")"
 has "$out" "65%" && has "$out" "about 200,000"; check "200K model defaults to a 200K window" $?
 
+# 13e. Mythos is a 1M model: it defaults to the 400K auto window.
+{ echo '{"type":"user","message":{"role":"user","content":"hi"}}'; reply 260000 false claude-mythos-5-2; } > "$TMP/t13f.jsonl"
+out="$(run s13f "$TMP/t13f.jsonl")"
+has "$out" "65%" && has "$out" "about 400,000"; check "Mythos defaults to the 1M model's auto window" $?
+
 # --- Bad input ---------------------------------------------------------------
 
 # 14. A later sidechain reply does not count; the main reply does.

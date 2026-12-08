@@ -63,7 +63,7 @@ A hook cannot read where auto-compaction will run, so the script picks the point
 3. in `~/.claude/settings.json`: the value `/autocompact` saved for the session's model, then `autoCompactWindow`
 4. where this session last auto-compacted, from the transcript
 5. the model's full window when auto-compaction is switched off
-6. the default: 400K, the documented `auto` window, for models with a 1M window (Fable, Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and later); 200K for older models and with `CLAUDE_CODE_DISABLE_1M_CONTEXT`
+6. the default: 400K, the documented `auto` window, for models with a 1M window (Fable, Mythos, Opus 4.7 and later, Sonnet 5 and later, Haiku 5.5 and later); 200K for older models and with `CLAUDE_CODE_DISABLE_1M_CONTEXT`
 
 A guess that is too small makes the handoff come early, which is harmless. A window set in a project's settings files is not read; save the plugin setting if the handoff comes late.
 
