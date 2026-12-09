@@ -9,7 +9,9 @@
 #    transcript, newest first, up to a budget, into
 #    .pass_off/sessions/<session id>/user-messages.md. It skips tool results,
 #    hook output, system reminders, and messages from subagents and other
-#    sessions. reload-messages.sh prints the newest part after compaction.
+#    sessions. It also writes reload.md beside it: the last 10 exchanges, each
+#    message paired with Claude's closing reply, then earlier messages.
+#    reload-messages.sh prints reload.md after compaction.
 # 2. It prints instructions for the summary. Claude Code adds a PreCompact
 #    hook's stdout to the summary prompt.
 #
@@ -48,69 +50,13 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
     touch "$dir" 2>/dev/null
     find "$root/.pass_off/sessions" -mindepth 1 -maxdepth 1 -type d -mtime +30 ! -path "$dir" -exec rm -rf {} + 2>/dev/null
 
-    # One JSON line per message the user typed, oldest first. The helpers use
-    # string splits, not regexes, so a huge or odd paste stays fast.
-    extracted="$(jq -c -R '
-      def textof:
-        if type == "string" then .
-        elif type == "array" then
-          [ .[] | if .type == "text" then .text elif .type == "image" then "[image]" else empty end ] | join("\n")
-        else "" end;
-      # These helpers cut with split and join only. jq 1.7.1, the macOS system
-      # jq, counts index() in bytes but slices in characters, so cutting at an
-      # index() offset garbles any text with a non-ASCII character before it.
-      #
-      # Remove every <tag ...>...</tag> block, with or without attributes. An
-      # opener with no closer, or a longer tag name, stays as typed.
-      def strip_tag($t):
-        ("<" + $t) as $o | ("</" + $t + ">") as $c
-        | split($o)
-        | .[0] + (.[1:] | map(
-            split($c) as $parts
-            | if (startswith(">") or startswith(" ")) and ($parts | length) > 1 then ($parts[1:] | join($c))
-              else $o + . end) | join(""));
-      # Trim whitespace at both ends.
-      def trimws:
-        explode as $e
-        | [ $e | to_entries[] | select(.value | IN(32, 9, 10, 13) | not) | .key ] as $k
-        | if ($k | length) == 0 then "" else ($e[$k[0]:($k[-1] + 1)] | implode) end;
-      # Text between the first $o and the next $c, or "" when $o is missing.
-      def between($o; $c):
-        split($o) as $p | if ($p | length) > 1 then ($p[1:] | join($o) | split($c) | .[0]) else "" end;
-      # Blocks the app or harness adds to a user turn; none of them is typed by the user.
-      def clean:
-        .[0:300000]
-        | strip_tag("system-reminder") | strip_tag("side-sessions-event")
-        | strip_tag("ci-monitor-event") | strip_tag("artifact-view-context")
-        | split("<artifact-content-authored-by-others/>") | join("")
-        | trimws;
-      def shorten:
-        if startswith("<command-") then
-          ("/" + (between("<command-name>"; "</command-name>") | ltrimstr("/"))
-           + " " + between("<command-args>"; "</command-args>")) | trimws
-        elif startswith("<bash-input>") then
-          "! " + between("<bash-input>"; "</bash-input>")
-        else . end;
-      fromjson?
-      | if .type == "user"
-           and ((.isMeta // false) | not) and ((.isSidechain // false) | not)
-           and ((.isCompactSummary // false) | not)
-           and ((.message.content | type) == "string"
-                or ((.message.content | type) == "array" and ([.message.content[]?.type] | any(. == "text"))))
-        then {ts: (.timestamp // ""), t: (.message.content | textof | clean)}
-        elif .type == "attachment" and .attachment.type? == "queued_command"
-           and (.attachment.origin.kind? // "") == "human" and ((.isSidechain // false) | not)
-        then {ts: (.attachment.timestamp // .timestamp // ""), t: (.attachment.prompt | textof | clean)}
-        else empty end
-      | select(.t != "")
-      | select(.t | test("^<(task-notification|local-command-stdout|local-command-caveat|agent-message|cross-session-message)") | not)
-      | .t |= shorten
-      | select(.t != "/" and .t != "! ")
-    ' "$transcript" 2>/dev/null)"
+    # One JSON line per event, in transcript order: each message the user
+    # typed (k "u") and each piece of text Claude wrote (k "a"). See pass_off.jq.
+    extracted="$(jq -c -R -L "$(dirname "$0")" 'include "pass_off"; event' "$transcript" 2>/dev/null)"
 
     now="$(date -u '+%Y-%m-%d %H:%M UTC')"
     body="$(printf '%s\n' "$extracted" | jq -r -s --argjson budget "$budget" '
-      map(select(type == "object")) | reverse
+      map(select(type == "object" and .k == "u")) | reverse
       | reduce .[] as $m ({out: [], used: 0, kept: 0, cut: 0, dropped: 0, full: false};
           if .full then .dropped += 1
           else
@@ -136,6 +82,20 @@ if [ -n "$session" ] && [ -f "$transcript" ]; then
         echo
         echo "Saved by the pass_off plugin before a compaction ($trigger) on $now. $body"
       } > "$tmp" 2>/dev/null && mv -f "$tmp" "$dir/user-messages.md" 2>/dev/null && messages_file="$dir/user-messages.md"
+    fi
+
+    # The text reload-messages.sh prints after compaction: the last 10
+    # exchanges, each message paired with Claude's closing reply, then the
+    # user's earlier messages. Built now, from the full transcript, and sized
+    # to fit Claude Code's 10,000-character hook cap with the reload's header.
+    recent="$(printf '%s\n' "$extracted" | jq -r -s -L "$(dirname "$0")" \
+      'include "pass_off"; map(select(type == "object")) | exchanges_md(10; 6000; 2500)' 2>/dev/null)"
+    if [ -n "$recent" ]; then
+      tmp="$dir/.reload.tmp"
+      {
+        echo "<!-- pass_off reload session=$session -->"
+        printf '%s\n' "$recent"
+      } > "$tmp" 2>/dev/null && mv -f "$tmp" "$dir/reload.md" 2>/dev/null
     fi
   fi
 fi

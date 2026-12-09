@@ -14,6 +14,8 @@ check() { # check <name> <condition exit code>
   else fail=$((fail + 1)); echo "FAIL $1"; fi
 }
 has() { printf '%s' "$1" | grep -qF -- "$2"; }
+# Strict UTF-8 check. macOS iconv rejects some long valid input, so use Python.
+valid_utf8() { python3 -c 'import sys; sys.stdin.buffer.read().decode("utf-8")' 2>/dev/null; }
 before() { # before <text> <first> <second>: first appears earlier than second
   local a b
   a="$(printf '%s' "$1" | grep -nF -- "$2" | head -n 1 | cut -d: -f1)"
@@ -148,11 +150,18 @@ reload() { # reload <session> <source>
     bash "$SCRIPTS/reload-messages.sh"
 }
 
-# 16. After compaction: the messages, newest first, with the path.
+# 16. After compaction: the exchanges, oldest first, with the messages file's path.
 out="$(reload s1 compact)"
-has "$out" "word for word (reloaded after compact)" && has "$out" "FIFTH" && before "$out" "FIFTH" "FIRST" &&
-  has "$out" "Full list" && has "$out" "$MF" && ! has "$out" "<!-- pass_off"
-check "reload prints the messages and the path" $?
+has "$out" "Where the conversation left off (reloaded after compact)" && has "$out" "FIFTH" && before "$out" "FIRST" "FIFTH" &&
+  has "$out" "Every user message from this session: $MF" && ! has "$out" "<!-- pass_off"
+check "reload prints the exchanges and the path" $?
+
+# 16b. A session saved by 2.2 (messages file only) still reloads, newest first.
+rm -f "$P/.pass_off/sessions/s1/reload.md"
+out="$(reload s1 compact)"
+has "$out" "word for word (reloaded after compact)" && before "$out" "FIFTH" "FIRST" && has "$out" "Full list"
+check "2.2 messages-only file still reloads" $?
+snap s1 > /dev/null
 
 # 17. Only after compaction: startup, resume, and clear print nothing.
 [ -z "$(reload s1 startup)$(reload s1 resume)$(reload s1 clear)" ]; check "reload is silent outside compaction" $?
@@ -166,9 +175,9 @@ cp "$MF" "$P/.pass_off/sessions/s18.md" 2>/dev/null; mkdir -p "$P/.pass_off/sess
 for i in $(seq 1 400); do u "2026-12-02T00:00:00Z" "$(jq -n --arg s "message number $i with some padding text here" '$s')"; done > "$TMP/many.jsonl"
 snap s19 "$TMP/many.jsonl" > /dev/null
 out="$(reload s19 compact)"
-has "$out" "[More messages follow" && has "$out" "message number 400" && ! has "$out" "message number 1 with" &&
-  [ "$(printf '%s' "$out" | wc -c)" -lt 10000 ]
-check "reload caps long files under 10,000 characters" $?
+has "$out" "message number 400" && has "$out" "Earlier messages from the user" && ! has "$out" "message number 1 with" &&
+  has "$out" "more in the saved messages file" && [ "$(printf '%s' "$out" | wc -c)" -lt 10000 ]
+check "reload caps long sessions under 10,000 characters" $?
 
 # --- Saved summaries ---------------------------------------------------------------
 
@@ -265,6 +274,97 @@ Never push to main." && has "$f" "/plan café menu — naïve résumé parser" &
   has "$f" "Résumé: keep the “Café” wording" && has "$f" "
 Plain request after a marker" && ! has "$f" "</comm" && ! has "$f" "ünïcode" && ! has "$f" "authored-by-others"
 check "non-ASCII text is cut cleanly" $?
+
+# 30c. Exchanges pair each user message with Claude's closing text, skipping thinking, tools, and subagents.
+a() { # a <timestamp> <json content array> [extra fields]: an assistant entry
+  local extra="${3:-}"; [ -n "$extra" ] || extra='{}'
+  jq -nc --arg ts "$1" --argjson c "$2" --argjson x "$extra" '{type:"assistant", timestamp:$ts, message:{role:"assistant", content:$c}} + $x'
+}
+X="$TMP/exchanges.jsonl"
+{
+  a 2026-12-05T08:59:00Z '[{"type":"text","text":"ORPHAN reply before any user message"}]'
+  u 2026-12-05T09:00:00Z '"Q1: which database?"'
+  a 2026-12-05T09:00:10Z '[{"type":"thinking","thinking":"SECRET-THINKING"}]'
+  a 2026-12-05T09:00:20Z '[{"type":"text","text":"NARRATION: checking the schema first"}]'
+  a 2026-12-05T09:00:30Z '[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"TOOL-INPUT"}}]'
+  u 2026-12-05T09:00:40Z '[{"type":"tool_result","tool_use_id":"t1","content":"TOOL-RESULT"}]'
+  a 2026-12-05T09:00:45Z '[{"type":"text","text":"SUBAGENT-TEXT"}]' '{"isSidechain":true}'
+  a 2026-12-05T09:00:50Z '[{"type":"text","text":"ANSWER1: use Postgres, because you need row locks.\n\nDetails follow here.\n\nShould I set it up?"}]'
+  u 2026-12-05T09:01:00Z '"Q2: yes, set it up"'
+  u 2026-12-05T09:02:00Z '"Q3: are you there?"'
+  a 2026-12-05T09:02:10Z '[{"type":"text","text":"ANSWER3"}]'
+} > "$X"
+snap s30c "$X" > /dev/null
+r="$(cat "$P/.pass_off/sessions/s30c/reload.md")"
+has "$r" "## The last 3 exchanges, oldest first" && before "$r" "Q1: which database?" "ANSWER1" &&
+  has "$r" "ANSWER1: use Postgres, because you need row locks." && has "$r" "[...]
+Should I set it up?" && ! has "$r" "Details follow here" &&
+  ! has "$r" "NARRATION" && ! has "$r" "SECRET-THINKING" && ! has "$r" "TOOL-" && ! has "$r" "SUBAGENT-TEXT" && ! has "$r" "ORPHAN" &&
+  before "$r" "Q2: yes, set it up" "(no text reply)" && before "$r" "Q3: are you there?" "ANSWER3"
+check "exchanges pair messages with Claude's closing text" $?
+
+# 30d. Only the last 10 exchanges; the user's older messages follow, newest first.
+{ for i in $(seq 1 14); do u "2026-12-05T10:$(printf %02d $i):00Z" "$(jq -n --arg s "QUESTION-$i" '$s')"; a "2026-12-05T10:$(printf %02d $i):30Z" "$(jq -n --arg s "ANSWER-$i" '[{type:"text", text:$s}]')"; done; } > "$TMP/fourteen.jsonl"
+snap s30d "$TMP/fourteen.jsonl" > /dev/null
+r="$(cat "$P/.pass_off/sessions/s30d/reload.md")"
+has "$r" "## The last 10 exchanges" && has "$r" "QUESTION-5" && has "$r" "ANSWER-14" && ! has "$r" "ANSWER-4" &&
+  has "$r" "Earlier messages from the user, newest first" && before "$r" "- QUESTION-4" "- QUESTION-1"
+check "last 10 exchanges, then older messages" $?
+
+# 30e. Oversized messages and replies are cut, and the reload stays under the cap.
+big="$(awk 'BEGIN { for (i = 0; i < 900; i++) printf "lorem ipsum " }')"
+{ for i in $(seq 1 10); do u "2026-12-05T11:$(printf %02d $i):00Z" "$(jq -n --arg s "$big" '$s')"; a "2026-12-05T11:$(printf %02d $i):30Z" "$(jq -n --arg s "$big" '[{type:"text", text:$s}]')"; done; } > "$TMP/huge.jsonl"
+snap s30e "$TMP/huge.jsonl" > /dev/null
+out="$(reload s30e compact)"
+has "$out" "[cut]" && has "$out" "**Claude:**" && [ "$(printf '%s' "$out" | wc -c)" -lt 10000 ]
+check "oversized exchanges are cut under the cap" $?
+
+# 30f. The budget keeps the newest unbroken run: no middle exchange vanishes.
+mid="$(awk 'BEGIN { for (i = 0; i < 240; i++) printf "word word " }')"
+{
+  u 2026-12-06T09:00:00Z '"T0 small"'; a 2026-12-06T09:00:30Z '[{"type":"text","text":"R0"}]'
+  u 2026-12-06T09:01:00Z '"T1 small"'; a 2026-12-06T09:01:30Z '[{"type":"text","text":"R1"}]'
+  for i in 2 3 4; do
+    u "2026-12-06T09:0$i:00Z" "$(jq -n --arg s "T$i $mid" '$s')"
+    a "2026-12-06T09:0$i:30Z" "$(jq -n --arg s "R$i $mid" '[{type:"text", text:$s}]')"
+  done
+} > "$TMP/gap.jsonl"
+snap s30f "$TMP/gap.jsonl" > /dev/null
+r="$(cat "$P/.pass_off/sessions/s30f/reload.md")"
+# Whatever is kept must be the newest run: if T2 is dropped, T1 and T0 must be too.
+if has "$r" "**User:**
+T2 "; then ok=0; else ! has "$r" "**User:**
+T1 small" && ! has "$r" "**User:**
+T0 small"; ok=$?; fi
+[ $ok -eq 0 ] && has "$r" "**User:**
+T4 " && has "$r" "- T0 small"; check "budget keeps the newest unbroken run" $?
+
+# 30g. Non-Latin text: the reload keeps the newest exchange and ends in valid UTF-8.
+jp="$(awk 'BEGIN { for (i = 0; i < 60; i++) printf "日本語のテキスト、" }')"
+{ for i in $(seq 1 10); do
+    u "2026-12-06T10:$(printf %02d $i):00Z" "$(jq -n --arg s "質問$i $jp" '$s')"
+    a "2026-12-06T10:$(printf %02d $i):30Z" "$(jq -n --arg s "回答$i $jp" '[{type:"text", text:$s}]')"
+  done; } > "$TMP/jp.jsonl"
+snap s30g "$TMP/jp.jsonl" > /dev/null
+out="$(reload s30g compact)"
+has "$out" "質問10" && has "$out" "回答10" && printf '%s' "$out" | valid_utf8 &&
+  [ "$(printf '%s' "$out" | jq -R -s 'length')" -lt 10000 ]
+check "non-Latin reload keeps the newest and stays valid UTF-8" $?
+
+# 30h. Synthetic replies, interrupted-turn markers, and scheduled-task prompts are not exchanges.
+{
+  u 2026-12-06T11:00:00Z '"REAL question"'
+  a 2026-12-06T11:00:10Z '[{"type":"text","text":"REAL answer"}]'
+  a 2026-12-06T11:00:20Z '[{"type":"text","text":"No response requested."}]' '{"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}'
+  u 2026-12-06T11:01:00Z '"[Request interrupted by user]"'
+  u 2026-12-06T11:02:00Z '"<scheduled-task name=\"x\">SCHEDULED-PROMPT</scheduled-task>"'
+  a 2026-12-06T11:02:10Z '[{"type":"text","text":"Prompt is too long"}]' '{"isApiErrorMessage":true}'
+} > "$TMP/synthetic.jsonl"
+snap s30h "$TMP/synthetic.jsonl" > /dev/null
+r="$(cat "$P/.pass_off/sessions/s30h/reload.md")"
+has "$r" "## The last 1 exchanges" && has "$r" "REAL answer" && ! has "$r" "No response requested" &&
+  ! has "$r" "Request interrupted" && ! has "$r" "SCHEDULED-PROMPT" && ! has "$r" "Prompt is too long"
+check "synthetic replies, interruptions, and scheduled prompts skipped" $?
 
 # 31. With GNU-style stat and date (Linux), the handoff time still appears.
 SHIM="$TMP/gnu"; mkdir -p "$SHIM"

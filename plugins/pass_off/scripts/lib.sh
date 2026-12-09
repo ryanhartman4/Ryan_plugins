@@ -57,3 +57,9 @@ pass_off_marker_target() { # pass_off_marker_target <start folder> <plan|handoff
     dir="$parent"
   done
 }
+
+# Print stdin cut to at most $1 characters, counted by jq, which counts
+# characters where macOS awk counts bytes. A cut is marked.
+pass_off_cap_chars() { # pass_off_cap_chars <max characters> < text
+  jq -j -R -s --argjson m "$1" 'if length > $m then .[0:$m] + " [cut]\n" else . end' 2>/dev/null
+}
