@@ -30,23 +30,24 @@ source_event="$(printf '%s' "$input" | jq -r '.source // empty' 2>/dev/null)"
 folder="$(dirname "$transcript")"
 [ -d "$folder" ] || exit 0
 
-# The newest other transcript in this project's folder, if recent enough.
+# Other transcripts in this project's folder, newest first. The first one
+# active within the window that holds any exchange is the previous session; a
+# newer one with no exchanges, such as a session opened and closed, is skipped.
 now="$(date +%s)"
-previous=""; newest=0
-for f in "$folder"/*.jsonl; do
+recent=""; newest=0; tries=0
+while IFS= read -r f; do
   [ -f "$f" ] || continue
   [ "$(basename "$f" .jsonl)" = "$session" ] && continue
   [ "$f" = "$transcript" ] && continue
   mt="$(pass_off_mtime "$f")" || continue
-  if [ "$mt" -gt "$newest" ]; then newest="$mt"; previous="$f"; fi
-done
-[ -n "$previous" ] || exit 0
-age=$(( (now - newest) / 60 ))
-[ "$age" -le $((hours * 60)) ] || exit 0
-
-recent="$(jq -c -R -L "$(dirname "$0")" 'include "pass_off"; event' "$previous" 2>/dev/null |
-  jq -r -s -L "$(dirname "$0")" 'include "pass_off"; map(select(type == "object")) | exchanges_md(10; 7500; 0)' 2>/dev/null)"
+  [ $(( (now - mt) / 60 )) -le $((hours * 60)) ] || break
+  recent="$(jq -c -R -L "$(dirname "$0")" 'include "pass_off"; event' "$f" 2>/dev/null |
+    jq -r -s -L "$(dirname "$0")" 'include "pass_off"; map(select(type == "object")) | exchanges_md(10; 7500; 0)' 2>/dev/null)"
+  if [ -n "$recent" ]; then newest="$mt"; break; fi
+  tries=$((tries + 1)); [ "$tries" -ge 5 ] && break
+done < <(ls -t "$folder"/*.jsonl 2>/dev/null)
 [ -n "$recent" ] || exit 0
+age=$(( (now - newest) / 60 ))
 
 if [ "$age" -lt 60 ]; then ago="$age minutes ago"; else ago="$((age / 60)) hours ago"; fi
 ended="$(pass_off_date "$newest" '%Y-%m-%d %H:%M')"
@@ -55,7 +56,5 @@ echo "# The previous session in this project (last active ${ended:+$ended, }$ago
 echo
 echo "Context only: these are the last exchanges from an earlier, separate session in this folder. The user may be starting something new, so do not resume that work unless the user asks for it or the active plan or handoff points to it. Each user message is word for word; each Claude reply is shortened."
 echo
-printf '%s\n' "$recent" | awk -v max=8800 '{
-  if (n + length($0) + 1 > max) { if (max - n > 200) print substr($0, 1, max - n - 40) " [cut]"; exit }
-  n += length($0) + 1; print }'
+printf '%s\n' "$recent" | pass_off_cap_chars 8800
 exit 0

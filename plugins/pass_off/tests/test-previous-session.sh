@@ -13,6 +13,8 @@ check() { # check <name> <condition exit code>
   else fail=$((fail + 1)); echo "FAIL $1"; fi
 }
 has() { printf '%s' "$1" | grep -qF -- "$2"; }
+# Strict UTF-8 check. macOS iconv rejects some long valid input, so use Python.
+valid_utf8() { python3 -c 'import sys; sys.stdin.buffer.read().decode("utf-8")' 2>/dev/null; }
 
 conv() { # conv <file> <tag>: a short conversation whose text carries the tag
   {
@@ -90,6 +92,24 @@ K="$TMP/Application Support/my project"; mkdir -p "$K"
 conv "$K/prev.jsonl" SPACE; age "$K/prev.jsonl" 10
 out="$(run "$K" current)"
 has "$out" "QUESTION-SPACE"; check "paths with spaces" $?
+
+# 11. A newer transcript with no exchanges is skipped for the real previous session.
+age "$K/prev.jsonl" 20
+echo '{"type":"file-history-snapshot"}' > "$K/opened-and-closed.jsonl"; age "$K/opened-and-closed.jsonl" 5
+out="$(run "$K" current)"
+has "$out" "QUESTION-SPACE" && has "$out" "20 minutes ago"; check "empty newer transcript skipped" $?
+
+# 12. Non-Latin text stays valid UTF-8 and under the cap.
+jp="$(awk 'BEGIN { for (i = 0; i < 200; i++) printf "日本語のテキスト、" }')"
+J="$TMP/jp"; mkdir -p "$J"
+{ for i in $(seq 1 10); do
+    jq -nc --arg s "質問$i $jp" '{type:"user", timestamp:"2026-12-05T09:00:00Z", message:{role:"user", content:$s}}'
+    jq -nc --arg s "回答$i $jp" '{type:"assistant", timestamp:"2026-12-05T09:00:30Z", message:{role:"assistant", content:[{type:"text", text:$s}]}}'
+  done; } > "$J/prev.jsonl"; age "$J/prev.jsonl" 10
+out="$(run "$J" current)"
+has "$out" "質問10" && printf '%s' "$out" | valid_utf8 &&
+  [ "$(printf '%s' "$out" | jq -R -s 'length')" -lt 10000 ]
+check "non-Latin previous session valid and under the cap" $?
 
 echo
 echo "$pass passed, $fail failed"

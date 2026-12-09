@@ -61,12 +61,14 @@ def event:
        and (.attachment.origin.kind? // "") == "human" and ((.isSidechain // false) | not)
     then {k: "u", ts: (.attachment.timestamp // .timestamp // ""), t: (.attachment.prompt | textof | clean)}
     elif .type == "assistant" and ((.isSidechain // false) | not) and ((.message.content | type) == "array")
+       and (.message.model // "") != "<synthetic>" and ((.isApiErrorMessage // false) | not)
     then {k: "a", ts: (.timestamp // ""),
           t: ([.message.content[] | select(.type == "text") | .text] | join("\n") | .[0:50000] | trimws)}
     else empty end
   | select(.t != "")
   | if .k == "u" then
-      select(.t | test("^<(task-notification|local-command-stdout|local-command-caveat|agent-message|cross-session-message)") | not)
+      select(.t | test("^<(task-notification|local-command-stdout|local-command-caveat|agent-message|cross-session-message|scheduled-task)") | not)
+      | select(.t | startswith("[Request interrupted") | not)
       | .t |= shorten
       | select(.t != "/" and .t != "! ")
     else . end;
@@ -102,10 +104,13 @@ def exchanges_md($n; $budget; $older):
   turns as $all
   | ($all | .[(if length > $n then length - $n else 0 end):]) as $recent
   | [ $recent[] | "### " + (.ts | stamp) + "\n\n**User:**\n" + (.u | cap(1500)) + "\n\n**Claude:**\n" + (.a | reply_brief) + "\n" ] as $blocks
-  | (reduce range($blocks | length - 1; -1; -1) as $i ({out: [], used: 0};
-       if .used + ($blocks[$i] | length) + 1 <= $budget or (.out | length) == 0
+  # Newest first, stopping at the first block that does not fit, so the kept
+  # blocks are always the newest unbroken run. The newest is always kept.
+  | (reduce range($blocks | length - 1; -1; -1) as $i ({out: [], used: 0, stop: false};
+       if .stop then .
+       elif .used + ($blocks[$i] | length) + 1 <= $budget or (.out | length) == 0
        then .out = [$blocks[$i]] + .out | .used += ($blocks[$i] | length) + 1
-       else . end)) as $fit
+       else .stop = true end)) as $fit
   | (($all | length) - ($fit.out | length)) as $skip
   | ([ $all[:$skip][] | .u ] | reverse) as $earlier
   | (if $older > 0 and ($earlier | length) > 0 then

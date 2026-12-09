@@ -119,7 +119,7 @@ bash tests/test-compaction.sh
 bash tests/test-previous-session.sh
 ```
 
-Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, twenty-six the trigger, thirty-seven the compaction hooks (including GNU `stat` and `date` stand-ins for Linux), and ten the new-session hook.
+Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, twenty-six the trigger, forty the compaction hooks (including GNU `stat` and `date` stand-ins for Linux and non-Latin text), and twelve the new-session hook.
 
 ## Limits
 
