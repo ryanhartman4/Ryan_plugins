@@ -1,7 +1,7 @@
 {
   "name": "pass_off",
   "description": "Keep a plan, a handoff, and the user's own words alive across compaction: reload hooks, an automatic handoff before auto-compaction, a pre-compaction snapshot, and the /pass_off command",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "author": {
     "name": "Ryan Hartman",
     "email": "ryan@theryanhartman.com"
@@ -21,6 +21,14 @@
       "description": "Leave empty to detect it. Set it only if the handoff comes too early or too late: the context size at which your sessions auto-compact, such as 1000000 after /autocompact 1M.",
       "min": 50000,
       "max": 10000000
+    },
+    "previous_session_hours": {
+      "type": "number",
+      "title": "Show the previous session (hours)",
+      "description": "When a new session starts within this many hours of the last session in the same project, show the new session that session's last exchanges. 0 turns it off.",
+      "default": 12,
+      "min": 0,
+      "max": 168
     }
   }
 }

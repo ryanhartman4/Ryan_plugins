@@ -10,7 +10,8 @@ Compaction replaces a conversation with a summary. The summary drops the sentenc
 - **Reloads the latest handoff.** The same hook prints the most recent handoff, with its age.
 - **Writes handoffs.** `/pass_off:pass_off` writes a tactical handoff from the conversation and tests it with a reader that has no context.
 - **Writes one on its own at 60%.** When the session is 60% of the way to its next auto-compaction, a hook has Claude write a handoff before it next stops. It fires once, then re-arms after the next compaction.
-- **Keeps the user's words.** Just before every compaction, a hook saves the user's own messages word for word and steers the summary. After compaction, the newest of those messages come back unparaphrased.
+- **Keeps where the conversation left off.** Just before every compaction, a hook saves the user's own messages word for word and steers the summary. After compaction, the last 10 exchanges come back: each user message word for word, paired with Claude's closing reply.
+- **Tells a new session how the last one ended.** A session started within 12 hours of the previous one in the same project sees that session's last exchanges, labeled as context, not as work to resume.
 - **Keeps each summary.** After every compaction, a hook saves the summary Claude Code wrote, so you can check what it kept.
 - **States the rules.** At every session start, a hook tells Claude to keep the plan and its marker current.
 
@@ -79,12 +80,24 @@ Two settings, in `/config` or when the plugin is enabled:
 Three hooks run around each compaction. None needs the model, and none blocks compaction.
 
 - **Before** (`scripts/precompact-snapshot.sh`, `PreCompact`): copies every message the user typed, newest first, up to about 240,000 characters (Codex keeps 64,000 tokens), into `.pass_off/sessions/<session id>/user-messages.md`. It skips tool results, hook output, system reminders, app events, and messages from subagents and other sessions. Then it prints instructions for the summary: quote the user's standing instructions word for word, list decisions with reasons, list rejected approaches, state what was in flight, separate verified from assumed, drop stale cautions, and name the plan and handoff files. Claude Code adds that output to the summary prompt.
-- **After** (`scripts/reload-messages.sh`, `SessionStart` on `compact`): prints the newest 8,000 characters of the saved messages, so the user's exact words sit beside the summary, and gives the path to the rest.
+- **After** (`scripts/reload-messages.sh`, `SessionStart` on `compact`): prints `reload.md`, which the snapshot built from the full transcript: the last 10 exchanges, oldest first, then the user's earlier messages, newest first, all under the hook cap. Each user message is kept word for word up to 1,500 characters. Claude's side is its closing text for that turn, the last text before the user's next message, cut to its first paragraph, where the answer usually sits, and its last line, where it usually asks something. Thinking, tool calls, and narration between tool calls are skipped. A session saved by 2.2 falls back to the newest user messages.
 - **Saved summary** (`scripts/postcompact-save.sh`, `PostCompact`): writes the summary to `.pass_off/sessions/<session id>/summary-<time>.md` and keeps the newest ten.
 
 Session folders untouched for 30 days are deleted.
 
 Blocking compaction until a handoff exists is left out on purpose. The hook cannot tell an early compaction from one recovering after the context limit, and blocking the second kind fails the request.
+
+## A new session
+
+`scripts/reload-previous.sh` runs on `SessionStart` for the `startup` source. Claude Code keeps one transcript folder per project, so the newest other transcript beside the new session's is the previous session in that project. If it was active within the last 12 hours, the hook prints its last 10 exchanges, built the same way as after compaction, under a label saying they are context from an earlier session and not work to resume. Past the window it prints nothing.
+
+| Setting | Default | Notes |
+|---|---|---|
+| Show the previous session (hours) | 12 | 0 turns it off |
+
+The previous session can be one still open in another window in the same folder. The label says when it was last active.
+
+The extraction and pairing live in `scripts/pass_off.jq`, shared by the snapshot and this hook. It cuts text with `split` and `join` only, because the macOS system jq counts `index()` in bytes and slices in characters.
 
 ## The plan and handoff reload
 
@@ -103,9 +116,10 @@ Blocking compaction until a handoff exists is left out on purpose. The hook cann
 bash tests/test-reload-plan.sh
 bash tests/test-handoff-trigger.sh
 bash tests/test-compaction.sh
+bash tests/test-previous-session.sh
 ```
 
-Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, twenty-five the trigger, and thirty-three the compaction hooks, including GNU `stat` and `date` stand-ins for Linux.
+Run from the plugin folder. Twenty-three cases cover the plan and handoff reload, twenty-six the trigger, thirty-seven the compaction hooks (including GNU `stat` and `date` stand-ins for Linux), and ten the new-session hook.
 
 ## Limits
 

@@ -31,6 +31,15 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/reload-messages.sh\""
           }
         ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/reload-previous.sh\""
+          }
+        ]
       }
     ],
     "Stop": [

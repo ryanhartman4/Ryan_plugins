@@ -13,4 +13,6 @@ These rules apply only when the work follows a plan file. Sessions without one n
 
 When the session passes the plugin's threshold (60% of the way to its next auto-compaction by default), a hook asks you to run `pass_off:pass_off` before you stop. Do it when asked, even without a plan file: the handoff then carries the session on its own.
 
-Just before any compaction, a hook saves the user's own messages, word for word, to `.pass_off/sessions/<session id>/user-messages.md`, and the newest are reloaded after it. Where the summary paraphrases the user and those saved words differ, follow the saved words.
+Just before any compaction, a hook saves the user's own messages, word for word, to `.pass_off/sessions/<session id>/user-messages.md`. After compaction, the last 10 exchanges are reloaded: each user message word for word, with Claude's closing reply shortened. Where the summary paraphrases the user and those saved words differ, follow the saved words.
+
+A new session may open with the last exchanges of the previous session in the same project. That is context, not a task: resume that work only if the user asks for it, or the active plan or handoff points to it.
